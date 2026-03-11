@@ -1,0 +1,20 @@
+groups:
+  - name: ecommerce_middle_alerts
+    rules:
+      - alert: BackendServiceDown
+        expr: up{job="backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "后端服务不可用"
+          description: "backend:8000 无法被 Prometheus 抓取，请检查容器状态。"
+
+      - alert: EtlTaskFailureDetected
+        expr: increase(app_etl_runs_total{status="failed"}[10m]) > 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "检测到ETL失败任务"
+          description: "最近10分钟出现失败任务，请在系统告警中心查看详情。"

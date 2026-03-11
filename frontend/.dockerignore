@@ -1,0 +1,7 @@
+node_modules
+dist
+build
+.git
+.idea
+.vscode
+npm-debug.log*
