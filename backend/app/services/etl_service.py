@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from time import perf_counter
 from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
@@ -9,7 +10,12 @@ from sqlalchemy import Date, distinct, func, select
 from sqlalchemy.orm import Session
 
 from app.core.logging import logger
-from app.core.metrics import ETL_RUN_COUNT
+from app.core.metrics import (
+    ETL_QUALITY_ISSUES,
+    ETL_RECORDS_PROCESSED,
+    ETL_RUN_COUNT,
+    ETL_RUN_DURATION,
+)
 from app.models import (
     AdsSalesDashboard,
     Category,
@@ -57,6 +63,8 @@ def _create_job(db: Session, job_name: str, mode: str, message: str | None = Non
     db.add(job)
     db.commit()
     db.refresh(job)
+    # 存储开始时间用于计算耗时
+    job._started_at_perf = perf_counter()
     return job
 
 
@@ -80,7 +88,38 @@ def _finish_job(
     db.add(job)
     db.commit()
     db.refresh(job)
+
+    # 记录 ETL 执行指标
     ETL_RUN_COUNT.labels(job_name=job.job_name, status=status).inc()
+
+    # 记录执行耗时
+    if hasattr(job, "_started_at_perf"):
+        duration = perf_counter() - job._started_at_perf
+        ETL_RUN_DURATION.labels(job_name=job.job_name).observe(duration)
+
+    # 记录处理记录数
+    ETL_RECORDS_PROCESSED.labels(job_name=job.job_name, operation="input").inc(total_input)
+    ETL_RECORDS_PROCESSED.labels(job_name=job.job_name, operation="output").inc(total_output)
+
+    # 记录数据质量问题
+    if quality_report:
+        if quality_report.get("duplicate_count", 0) > 0:
+            ETL_QUALITY_ISSUES.labels(job_name=job.job_name, issue_type="duplicate").inc(
+                quality_report["duplicate_count"]
+            )
+        if quality_report.get("missing_count", 0) > 0:
+            ETL_QUALITY_ISSUES.labels(job_name=job.job_name, issue_type="missing_field").inc(
+                quality_report["missing_count"]
+            )
+        if quality_report.get("invalid_amount_count", 0) > 0:
+            ETL_QUALITY_ISSUES.labels(job_name=job.job_name, issue_type="invalid_amount").inc(
+                quality_report["invalid_amount_count"]
+            )
+        if quality_report.get("invalid_time_count", 0) > 0:
+            ETL_QUALITY_ISSUES.labels(job_name=job.job_name, issue_type="invalid_time").inc(
+                quality_report["invalid_time_count"]
+            )
+
     return job
 
 

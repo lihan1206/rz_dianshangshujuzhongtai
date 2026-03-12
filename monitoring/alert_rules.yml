@@ -1,20 +1,201 @@
 groups:
-  - name: ecommerce_middle_alerts
+  - name: ecommerce_middle_platform_alerts
+    interval: 30s
     rules:
+      # ==================== 服务可用性告警 ====================
+      
+      # 后端服务宕机
       - alert: BackendServiceDown
         expr: up{job="backend"} == 0
         for: 1m
         labels:
           severity: critical
+          category: availability
         annotations:
           summary: "后端服务不可用"
           description: "backend:8000 无法被 Prometheus 抓取，请检查容器状态。"
+          runbook_url: "https://wiki.example.com/runbooks/backend-down"
 
+      # Prometheus 自身宕机
+      - alert: PrometheusDown
+        expr: up{job="prometheus"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "Prometheus 服务不可用"
+          description: "Prometheus 服务无法访问，监控系统可能失效。"
+
+      # Grafana 宕机
+      - alert: GrafanaDown
+        expr: up{job="grafana"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          category: availability
+        annotations:
+          summary: "Grafana 可视化面板不可用"
+          description: "Grafana 服务无法访问，无法查看监控图表。"
+
+      # ==================== HTTP 性能告警 ====================
+      
+      # HTTP 5xx 错误率过高
+      - alert: HighHttp5xxErrorRate
+        expr: |
+          (
+            sum(rate(app_http_requests_total{status=~"5.."}[5m])) 
+            / 
+            sum(rate(app_http_requests_total[5m]))
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          category: performance
+        annotations:
+          summary: "HTTP 5xx 错误率过高"
+          description: "过去5分钟内 HTTP 5xx 错误率超过 5%，当前值: {{ $value | humanizePercentage }}"
+
+      # HTTP 4xx 错误率过高
+      - alert: HighHttp4xxErrorRate
+        expr: |
+          (
+            sum(rate(app_http_requests_total{status=~"4.."}[5m])) 
+            / 
+            sum(rate(app_http_requests_total[5m]))
+          ) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "HTTP 4xx 错误率过高"
+          description: "过去5分钟内 HTTP 4xx 错误率超过 10%，当前值: {{ $value | humanizePercentage }}"
+
+      # HTTP 请求延迟过高
+      - alert: HighHttpLatency
+        expr: |
+          histogram_quantile(0.95, 
+            sum(rate(app_http_request_duration_seconds_bucket[5m])) by (le, path)
+          ) > 2
+        for: 3m
+        labels:
+          severity: warning
+          category: performance
+        annotations:
+          summary: "HTTP 请求延迟过高"
+          description: "接口 {{ $labels.path }} 的 P95 延迟超过 2秒，当前值: {{ $value | humanizeDuration }}"
+
+      # ==================== ETL 任务告警 ====================
+      
+      # ETL 任务失败
       - alert: EtlTaskFailureDetected
         expr: increase(app_etl_runs_total{status="failed"}[10m]) > 0
         for: 30s
         labels:
           severity: warning
+          category: etl
         annotations:
-          summary: "检测到ETL失败任务"
-          description: "最近10分钟出现失败任务，请在系统告警中心查看详情。"
+          summary: "检测到 ETL 失败任务"
+          description: "最近10分钟出现 ETL 失败任务，请在系统告警中心查看详情。"
+
+      # ETL 任务连续失败
+      - alert: EtlTaskConsecutiveFailures
+        expr: |
+          (
+            increase(app_etl_runs_total{status="failed"}[30m]) 
+            / 
+            increase(app_etl_runs_total[30m])
+          ) > 0.5
+        for: 5m
+        labels:
+          severity: critical
+          category: etl
+        annotations:
+          summary: "ETL 任务失败率过高"
+          description: "过去30分钟内 ETL 任务失败率超过 50%，请立即检查 ETL 服务。"
+
+      # ETL 任务执行时间过长
+      - alert: EtlTaskExecutionTooLong
+        expr: |
+          histogram_quantile(0.95, 
+            sum(rate(app_etl_run_duration_seconds_bucket[10m])) by (le, job_name)
+          ) > 300
+        for: 5m
+        labels:
+          severity: warning
+          category: etl
+        annotations:
+          summary: "ETL 任务执行时间过长"
+          description: "ETL 任务 {{ $labels.job_name }} 的 P95 执行时间超过 5分钟，当前值: {{ $value | humanizeDuration }}"
+
+      # ETL 数据质量问题
+      - alert: EtlDataQualityIssues
+        expr: increase(app_etl_quality_issues_total[10m]) > 10
+        for: 2m
+        labels:
+          severity: warning
+          category: data_quality
+        annotations:
+          summary: "ETL 数据质量问题增多"
+          description: "过去10分钟内检测到超过 10 个数据质量问题，请检查数据质量。"
+
+      # ==================== 数据库告警 ====================
+      
+      # 数据库连接数过高
+      - alert: HighDatabaseConnections
+        expr: app_db_connections{state="active"} > 80
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "数据库连接数过高"
+          description: "数据库活跃连接数超过 80，当前值: {{ $value }}"
+
+      # ==================== 业务指标告警 ====================
+      
+      # 数据源状态异常
+      - alert: DataSourceUnavailable
+        expr: app_data_source_status == 0
+        for: 2m
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "数据源不可用"
+          description: "数据源 {{ $labels.source_name }} 状态异常，请检查数据源配置。"
+
+      # 订单量异常下降 (相比昨日同期下降超过 50%)
+      - alert: OrderVolumeDrop
+        expr: |
+          (
+            sum(increase(app_total_orders[1h])) 
+            / 
+            sum(app_total_orders offset 24h)
+          ) < 0.5
+        for: 30m
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "订单量异常下降"
+          description: "过去1小时订单量相比昨日同期下降超过 50%，请检查业务系统。"
+
+      # ==================== 资源使用告警 ====================
+      
+      # Prometheus 存储空间不足
+      - alert: PrometheusStorageFull
+        expr: |
+          (
+            prometheus_tsdb_storage_blocks_bytes 
+            / 
+            prometheus_tsdb_retention_limit_bytes
+          ) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          category: storage
+        annotations:
+          summary: "Prometheus 存储空间不足"
+          description: "Prometheus 存储使用率超过 85%，当前值: {{ $value | humanizePercentage }}"

@@ -1,14 +1,56 @@
 global:
   scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'ecommerce-middle-platform'
+    replica: '{{.ExternalURL}}'
 
+# 告警管理器配置
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+      # 如需配置 AlertManager，取消注释以下配置
+      # - targets: ["alertmanager:9093"]
+
+# 规则文件
 rule_files:
   - /etc/prometheus/alert_rules.yml
 
+# 采集配置
 scrape_configs:
+  # 后端服务
   - job_name: backend
     static_configs:
       - targets: ["backend:8000"]
+    metrics_path: /metrics
+    scrape_interval: 15s
+    scrape_timeout: 10s
 
+  # Prometheus 自身
   - job_name: prometheus
     static_configs:
       - targets: ["prometheus:9090"]
+    scrape_interval: 15s
+
+  # MySQL 数据库 (需安装 mysqld_exporter)
+  - job_name: mysql
+    static_configs:
+      - targets: ["db:3306"]
+    scrape_interval: 30s
+    # 注意：需要部署 mysqld_exporter 并配置 DSN
+    # metrics_path: /metrics
+
+  # Grafana
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+    scrape_interval: 30s
+    metrics_path: /metrics
+
+  # 前端服务 (如使用 node_exporter)
+  - job_name: frontend
+    static_configs:
+      - targets: ["frontend:80"]
+    scrape_interval: 30s
+    metrics_path: /metrics

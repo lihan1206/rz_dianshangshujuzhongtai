@@ -20,6 +20,41 @@ import { createDataSource, deleteDataSource, fetchDataSources } from "../api/dat
 import type { DataSource, DataSourcePayload } from "../types";
 import { platformLabel, statusLabel } from "../utils/format";
 
+// 表单校验规则
+const formRules = {
+  name: [
+    { required: true, message: "请输入任务名称" },
+    { min: 2, message: "任务名称至少2个字符" },
+    { max: 120, message: "任务名称最多120个字符" },
+    { pattern: /^\S.*\S$|^\S$/, message: "任务名称不能以空格开头或结尾" }
+  ],
+  platform: [
+    { required: true, message: "请选择平台" }
+  ],
+  endpoint: [
+    { required: true, message: "请输入接口地址" },
+    { min: 5, message: "接口地址至少5个字符" },
+    {
+      pattern: /^(https?:\/\/.+|internal:\/\/[a-zA-Z_][a-zA-Z0-9_]*(?:\?.*)?)$/,
+      message: "接口地址格式不正确，必须是有效的URL或以 internal:// 开头的内部地址"
+    }
+  ],
+  schedule_cron: [
+    { required: true, message: "请输入调度表达式" },
+    { min: 3, message: "调度表达式至少3个字符" },
+    {
+      pattern: /^(@(yearly|monthly|weekly|daily|hourly|reboot)|(@every \d+[smhd])|((((\d+,)*\d+|(\d+\/\d+)|\*|\?)\s?){5,7}))$/,
+      message: "调度表达式格式不正确，请使用标准 cron 格式或简写如 @hourly"
+    }
+  ],
+  status: [
+    { required: true, message: "请选择状态" }
+  ],
+  remark: [
+    { max: 500, message: "备注最多500个字符" }
+  ]
+};
+
 export default function DataSourcePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -40,6 +75,29 @@ export default function DataSourcePage() {
   useEffect(() => {
     load();
   }, []);
+
+  const handleCreate = async () => {
+    try {
+      const values = await form.validateFields();
+      setSaving(true);
+      await createDataSource(values);
+      message.success("数据源创建成功");
+      setVisible(false);
+      form.resetFields();
+      await load();
+    } catch (error: unknown) {
+      if (error instanceof Error && error.message) {
+        message.error(error.message);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCancel = () => {
+    setVisible(false);
+    form.resetFields();
+  };
 
   return (
     <Card
@@ -118,33 +176,35 @@ export default function DataSourcePage() {
       <Modal
         title="新建数据源任务"
         open={visible}
-        onCancel={() => {
-          setVisible(false);
-          form.resetFields();
-        }}
-        onOk={async () => {
-          const values = await form.validateFields();
-          try {
-            setSaving(true);
-            await createDataSource(values);
-            message.success("数据源创建成功");
-            setVisible(false);
-            form.resetFields();
-            await load();
-          } finally {
-            setSaving(false);
-          }
-        }}
+        onCancel={handleCancel}
+        onOk={handleCreate}
         okText="创建"
         cancelText="取消"
         confirmLoading={saving}
+        destroyOnClose
       >
-        <Form form={form} layout="vertical" initialValues={{ status: "active" }}>
-          <Form.Item name="name" label="任务名称" rules={[{ required: true, message: "请输入任务名称" }]}>
-            <Input placeholder="例如：淘宝订单同步任务" />
+        <Form
+          form={form}
+          layout="vertical"
+          initialValues={{ status: "active" }}
+          preserve={false}
+        >
+          <Form.Item
+            name="name"
+            label="任务名称"
+            rules={formRules.name}
+            validateTrigger={["onChange", "onBlur"]}
+          >
+            <Input placeholder="例如：淘宝订单同步任务" maxLength={120} showCount />
           </Form.Item>
-          <Form.Item name="platform" label="平台" rules={[{ required: true, message: "请选择平台" }]}>
+
+          <Form.Item
+            name="platform"
+            label="平台"
+            rules={formRules.platform}
+          >
             <Select
+              placeholder="请选择平台"
               options={[
                 { label: "淘宝", value: "taobao" },
                 { label: "京东", value: "jd" },
@@ -153,17 +213,55 @@ export default function DataSourcePage() {
               ]}
             />
           </Form.Item>
-          <Form.Item name="endpoint" label="接口地址" rules={[{ required: true, message: "请输入接口地址" }]}>
-            <Input placeholder="https://api.example.com/orders" />
+
+          <Form.Item
+            name="endpoint"
+            label="接口地址"
+            rules={formRules.endpoint}
+            validateTrigger={["onChange", "onBlur"]}
+          >
+            <Input placeholder="https://api.example.com/orders 或 internal://orders" maxLength={255} />
           </Form.Item>
-          <Form.Item name="schedule_cron" label="调度表达式" rules={[{ required: true, message: "请输入调度表达式" }]}>
-            <Input placeholder="0 */2 * * *" />
+
+          <Form.Item
+            name="schedule_cron"
+            label="调度表达式"
+            rules={formRules.schedule_cron}
+            validateTrigger={["onChange", "onBlur"]}
+            extra={
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                支持标准 cron 格式（如 &quot;0 */2 * * *&quot;）或简写（如 @hourly, @daily）
+              </Typography.Text>
+            }
+          >
+            <Input placeholder="0 */2 * * * 或 @hourly" maxLength={60} />
           </Form.Item>
-          <Form.Item name="status" label="任务状态" rules={[{ required: true, message: "请选择状态" }]}>
-            <Select options={[{ label: "运行中", value: "active" }, { label: "已暂停", value: "paused" }]} />
+
+          <Form.Item
+            name="status"
+            label="任务状态"
+            rules={formRules.status}
+          >
+            <Select
+              placeholder="请选择状态"
+              options={[
+                { label: "运行中", value: "active" },
+                { label: "已暂停", value: "paused" }
+              ]}
+            />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
-            <Input.TextArea rows={3} placeholder="填写任务说明（可选）" />
+
+          <Form.Item
+            name="remark"
+            label="备注"
+            rules={formRules.remark}
+          >
+            <Input.TextArea
+              rows={3}
+              placeholder="填写任务说明（可选）"
+              maxLength={500}
+              showCount
+            />
           </Form.Item>
         </Form>
       </Modal>
