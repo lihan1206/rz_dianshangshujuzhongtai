@@ -10,6 +10,48 @@ groups:
           summary: "后端服务不可用"
           description: "backend:8000 无法被 Prometheus 抓取，请检查容器状态。"
 
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(app_http_requests_total{status=~"5.."}[5m])) 
+          / sum(rate(app_http_requests_total[5m])) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "HTTP 5xx 错误率过高"
+          description: "5xx 错误率超过 5%，当前值: {{ $value | humanizePercentage }}"
+
+      - alert: HighErrorRate4xx
+        expr: |
+          sum(rate(app_http_requests_total{status=~"4.."}[5m])) 
+          / sum(rate(app_http_requests_total[5m])) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP 4xx 错误率过高"
+          description: "4xx 错误率超过 10%，当前值: {{ $value | humanizePercentage }}"
+
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(app_http_request_duration_seconds_bucket[5m])) by (le)) > 2
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTP 请求延迟过高"
+          description: "P95 延迟超过 2 秒，当前值: {{ $value | humanizeDuration }}"
+
+      - alert: CriticalLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(app_http_request_duration_seconds_bucket[5m])) by (le)) > 5
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "HTTP 请求延迟严重过高"
+          description: "P95 延迟超过 5 秒，当前值: {{ $value | humanizeDuration }}，请立即排查"
+
       - alert: EtlTaskFailureDetected
         expr: increase(app_etl_runs_total{status="failed"}[10m]) > 0
         for: 30s
@@ -18,3 +60,52 @@ groups:
         annotations:
           summary: "检测到ETL失败任务"
           description: "最近10分钟出现失败任务，请在系统告警中心查看详情。"
+
+      - alert: EtlHighFailureRate
+        expr: |
+          sum(increase(app_etl_runs_total{status="failed"}[1h])) 
+          / sum(increase(app_etl_runs_total[1h])) > 0.2
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ETL 任务失败率过高"
+          description: "最近1小时 ETL 失败率超过 20%，当前值: {{ $value | humanizePercentage }}"
+
+      - alert: EtlNoSuccess
+        expr: |
+          sum(increase(app_etl_runs_total{status="success"}[2h])) == 0
+          and sum(increase(app_etl_runs_total[2h])) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ETL 任务持续失败"
+          description: "最近2小时没有成功的 ETL 任务，请立即检查"
+
+      - alert: PrometheusDown
+        expr: up{job="prometheus"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus 服务不可用"
+          description: "Prometheus 自身监控服务异常"
+
+      - alert: HighRequestRate
+        expr: sum(rate(app_http_requests_total[1m])) > 100
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "请求流量异常升高"
+          description: "当前请求速率: {{ $value | printf \"%.1f\" }} req/s，请关注系统负载"
+
+      - alert: LowRequestRate
+        expr: sum(rate(app_http_requests_total[10m])) < 0.01
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: "系统流量极低"
+          description: "最近10分钟几乎没有请求，请确认服务是否正常"

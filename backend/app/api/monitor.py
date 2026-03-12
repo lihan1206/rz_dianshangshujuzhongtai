@@ -1,10 +1,11 @@
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_roles
+from app.core.logging import logger
 from app.db.session import get_db
 from app.models import EtlJobRun, User
 
@@ -74,3 +75,15 @@ def system_status(
         "health": "warning" if failed_jobs > 0 else "ok",
         "message": "系统运行稳定" if failed_jobs == 0 else "存在失败任务，请及时处理",
     }
+
+
+@router.post("/webhook")
+async def alertmanager_webhook(request: Request) -> dict:
+    payload = await request.json()
+    logger.warning("收到告警通知: %s", payload)
+    for alert in payload.get("alerts", []):
+        status = alert.get("status")
+        alertname = alert.get("labels", {}).get("alertname")
+        summary = alert.get("annotations", {}).get("summary", "")
+        logger.warning("告警 [%s] %s: %s", status, alertname, summary)
+    return {"status": "received"}

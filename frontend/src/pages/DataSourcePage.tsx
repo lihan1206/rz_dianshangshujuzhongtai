@@ -15,10 +15,22 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useState } from "react";
+import { z } from "zod";
 
 import { createDataSource, deleteDataSource, fetchDataSources } from "../api/dataSource";
 import type { DataSource, DataSourcePayload } from "../types";
 import { platformLabel, statusLabel } from "../utils/format";
+
+const cronRegex = /^(\*|([0-9]|[1-5][0-9])(-([0-9]|[1-5][0-9]))?(,([0-9]|[1-5][0-9])(-([0-9]|[1-5][0-9]))?)*|\*\/([0-9]|[1-5][0-9]))\s+(\*|([0-9]|1[0-9]|2[0-3])(-([0-9]|1[0-9]|2[0-3]))?(,([0-9]|1[0-9]|2[0-3])(-([0-9]|1[0-9]|2[0-3]))?)*|\*\/([0-9]|1[0-9]|2[0-3]))\s+(\*|([1-9]|[12][0-9]|3[01])(-([1-9]|[12][0-9]|3[01]))?(,([1-9]|[12][0-9]|3[01])(-([1-9]|[12][0-9]|3[01]))?)*|\*\/([1-9]|[12][0-9]|3[01]))\s+(\*|([1-9]|1[0-2])(-([1-9]|1[0-2]))?(,([1-9]|1[0-2])(-([1-9]|1[0-2]))?)*|\*\/([1-9]|1[0-2]))\s+(\*|([0-6])(-([0-6]))?(,([0-6])(-([0-6]))?)*|\*\/([0-6]))$/;
+
+const dataSourceSchema = z.object({
+  name: z.string().min(2, "任务名称至少2个字符").max(50, "任务名称不能超过50个字符"),
+  platform: z.enum(["taobao", "jd", "pinduoduo", "self"], { errorMap: () => ({ message: "请选择有效的平台" }) }),
+  endpoint: z.string().url("请输入有效的接口地址，例如：https://api.example.com/orders"),
+  schedule_cron: z.string().regex(cronRegex, "请输入有效的Cron表达式，例如：0 */2 * * *"),
+  status: z.enum(["active", "paused"], { errorMap: () => ({ message: "请选择有效的状态" }) }),
+  remark: z.string().max(200, "备注不能超过200个字符").optional()
+});
 
 export default function DataSourcePage() {
   const [loading, setLoading] = useState(true);
@@ -123,10 +135,16 @@ export default function DataSourcePage() {
           form.resetFields();
         }}
         onOk={async () => {
-          const values = await form.validateFields();
           try {
+            const values = await form.validateFields();
+            const parsed = dataSourceSchema.safeParse(values);
+            if (!parsed.success) {
+              const firstError = parsed.error.issues[0];
+              message.warning(firstError?.message ?? "请检查表单内容");
+              return;
+            }
             setSaving(true);
-            await createDataSource(values);
+            await createDataSource(parsed.data);
             message.success("数据源创建成功");
             setVisible(false);
             form.resetFields();
@@ -140,11 +158,20 @@ export default function DataSourcePage() {
         confirmLoading={saving}
       >
         <Form form={form} layout="vertical" initialValues={{ status: "active" }}>
-          <Form.Item name="name" label="任务名称" rules={[{ required: true, message: "请输入任务名称" }]}>
-            <Input placeholder="例如：淘宝订单同步任务" />
+          <Form.Item 
+            name="name" 
+            label="任务名称" 
+            rules={[
+              { required: true, message: "请输入任务名称" },
+              { min: 2, message: "任务名称至少2个字符" },
+              { max: 50, message: "任务名称不能超过50个字符" }
+            ]}
+          >
+            <Input placeholder="例如：淘宝订单同步任务" maxLength={50} showCount />
           </Form.Item>
           <Form.Item name="platform" label="平台" rules={[{ required: true, message: "请选择平台" }]}>
             <Select
+              placeholder="请选择平台"
               options={[
                 { label: "淘宝", value: "taobao" },
                 { label: "京东", value: "jd" },
@@ -153,17 +180,39 @@ export default function DataSourcePage() {
               ]}
             />
           </Form.Item>
-          <Form.Item name="endpoint" label="接口地址" rules={[{ required: true, message: "请输入接口地址" }]}>
+          <Form.Item 
+            name="endpoint" 
+            label="接口地址" 
+            rules={[
+              { required: true, message: "请输入接口地址" },
+              { type: "url", message: "请输入有效的接口地址，例如：https://api.example.com/orders" }
+            ]}
+          >
             <Input placeholder="https://api.example.com/orders" />
           </Form.Item>
-          <Form.Item name="schedule_cron" label="调度表达式" rules={[{ required: true, message: "请输入调度表达式" }]}>
+          <Form.Item 
+            name="schedule_cron" 
+            label="调度表达式" 
+            rules={[
+              { required: true, message: "请输入调度表达式" },
+              { pattern: cronRegex, message: "请输入有效的Cron表达式，例如：0 */2 * * *" }
+            ]}
+            extra="格式：分 时 日 月 周，例如：0 */2 * * * 表示每2小时执行一次"
+          >
             <Input placeholder="0 */2 * * *" />
           </Form.Item>
           <Form.Item name="status" label="任务状态" rules={[{ required: true, message: "请选择状态" }]}>
-            <Select options={[{ label: "运行中", value: "active" }, { label: "已暂停", value: "paused" }]} />
+            <Select 
+              placeholder="请选择状态"
+              options={[{ label: "运行中", value: "active" }, { label: "已暂停", value: "paused" }]} 
+            />
           </Form.Item>
-          <Form.Item name="remark" label="备注">
-            <Input.TextArea rows={3} placeholder="填写任务说明（可选）" />
+          <Form.Item 
+            name="remark" 
+            label="备注"
+            rules={[{ max: 200, message: "备注不能超过200个字符" }]}
+          >
+            <Input.TextArea rows={3} placeholder="填写任务说明（可选）" maxLength={200} showCount />
           </Form.Item>
         </Form>
       </Modal>

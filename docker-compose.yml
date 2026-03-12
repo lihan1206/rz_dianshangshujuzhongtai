@@ -60,6 +60,18 @@ services:
       - "9090:9090"
     depends_on:
       - backend
+      - alertmanager
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.0
+    container_name: ecommerce_middle_alertmanager
+    restart: always
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9093:9093"
+    depends_on:
+      - backend
 
   grafana:
     image: grafana/grafana:12.2.0

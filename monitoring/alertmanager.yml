@@ -1,0 +1,49 @@
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: 'smtp.example.com:587'
+  smtp_from: 'alertmanager@example.com'
+  smtp_auth_username: 'alertmanager@example.com'
+  smtp_auth_password: 'your-password'
+
+route:
+  group_by: ['severity', 'alertname']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'default-receiver'
+  routes:
+    - match:
+        severity: critical
+      receiver: 'critical-receiver'
+      continue: true
+    - match:
+        severity: warning
+      receiver: 'warning-receiver'
+
+receivers:
+  - name: 'default-receiver'
+    webhook_configs:
+      - url: 'http://backend:8000/api/monitor/webhook'
+        send_resolved: true
+
+  - name: 'critical-receiver'
+    email_configs:
+      - to: 'admin@example.com'
+        headers:
+          Subject: '[严重] 电商数据中台告警 - {{ .GroupLabels.alertname }}'
+    webhook_configs:
+      - url: 'http://backend:8000/api/monitor/webhook'
+        send_resolved: true
+
+  - name: 'warning-receiver'
+    email_configs:
+      - to: 'ops@example.com'
+        headers:
+          Subject: '[警告] 电商数据中台告警 - {{ .GroupLabels.alertname }}'
+
+inhibit_rules:
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'job']
