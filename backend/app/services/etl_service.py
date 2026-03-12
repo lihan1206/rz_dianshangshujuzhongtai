@@ -9,7 +9,13 @@ from sqlalchemy import Date, distinct, func, select
 from sqlalchemy.orm import Session
 
 from app.core.logging import logger
-from app.core.metrics import ETL_RUN_COUNT
+from app.core.metrics import (
+    DATA_QUALITY_ISSUES,
+    ETL_DURATION,
+    ETL_ERROR_RECORDS,
+    ETL_RECORDS_PROCESSED,
+    ETL_RUN_COUNT,
+)
 from app.models import (
     AdsSalesDashboard,
     Category,
@@ -53,7 +59,10 @@ def _safe_to_datetime(value) -> datetime:
 
 
 def _create_job(db: Session, job_name: str, mode: str, message: str | None = None) -> EtlJobRun:
+    from time import perf_counter
+
     job = EtlJobRun(job_name=job_name, mode=mode, status="running", message=message or "任务开始执行")
+    job._start_time = perf_counter()
     db.add(job)
     db.commit()
     db.refresh(job)
@@ -80,7 +89,25 @@ def _finish_job(
     db.add(job)
     db.commit()
     db.refresh(job)
+    from time import perf_counter
+
+    duration = perf_counter() - getattr(job, "_start_time", perf_counter())
     ETL_RUN_COUNT.labels(job_name=job.job_name, status=status).inc()
+    ETL_DURATION.labels(job_name=job.job_name, status=status).observe(duration)
+    ETL_RECORDS_PROCESSED.labels(job_name=job.job_name, type="input").inc(total_input)
+    ETL_RECORDS_PROCESSED.labels(job_name=job.job_name, type="output").inc(total_output)
+    ETL_ERROR_RECORDS.labels(job_name=job.job_name, error_type="general").inc(error_count)
+    for issue in quality_report.get("warnings", []):
+        if "重复" in issue:
+            DATA_QUALITY_ISSUES.labels(issue_type="duplicate", job_name=job.job_name).inc()
+        elif "空字段" in issue or "缺失" in issue:
+            DATA_QUALITY_ISSUES.labels(issue_type="missing", job_name=job.job_name).inc()
+        elif "非法金额" in issue:
+            DATA_QUALITY_ISSUES.labels(issue_type="invalid_amount", job_name=job.job_name).inc()
+        elif "时间格式异常" in issue:
+            DATA_QUALITY_ISSUES.labels(issue_type="invalid_time", job_name=job.job_name).inc()
+        else:
+            DATA_QUALITY_ISSUES.labels(issue_type="other", job_name=job.job_name).inc()
     return job
 
 
